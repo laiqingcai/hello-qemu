@@ -1,0 +1,24 @@
+# Kbuild 外部模块中间产物
+*.o
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+.Module.symvers.cmd
+module-common.o
+..module-common.o.cmd
+Module.symvers
+modules.order
+
+# 用户态编译产物
+hello_app
+hellod
+libHello.a
+
+# initramfs 打包产物
+initramfs.cpio.gz
+initramfs-root/
+
+# macOS 元数据
+._*
+.DS_Store

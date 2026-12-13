@@ -1,0 +1,89 @@
+#!/bin/sh
+# initramfs 的 PID 1
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+
+echo
+echo "=============================================="
+echo " hello.ko char driver test (aarch64 / QEMU)"
+echo "=============================================="
+
+insmod /hello.ko || {
+	echo "!!! insmod /hello.ko failed"
+	poweroff -f
+}
+
+echo "--- device nodes ---"
+ls -l /dev/hello /dev/hello_event
+
+if grep -q hello_dbg=1 /proc/cmdline; then
+	dbg_wait=60
+	for arg in $(cat /proc/cmdline); do
+		case "$arg" in
+		hello_dbg_wait=*) dbg_wait=${arg#hello_dbg_wait=} ;;
+		esac
+	done
+
+	echo "hello: .text = $(cat /sys/module/hello/sections/.text 2>/dev/null)"
+	echo ">>> debug mode: sleeping ${dbg_wait}s, attach gdb now <<<"
+	sleep "$dbg_wait"
+fi
+
+# 可选的非交互自动测试：EXTRA_APPEND="hello_auto=1" ./run-qemu.sh
+if grep -q hello_auto=1 /proc/cmdline; then
+	echo "--- auto test: hello_app (print_hello arms USER_RUN_HW/USER_CHECK_HW) ---"
+	/hello_app
+	echo "hello_app exit status: $?"
+
+	echo "--- auto test: hellod handles queued events (one-shot) ---"
+	/hellod -f -o
+	echo "hellod exit status: $?"
+
+	echo "--- read (cat /dev/hello) ---"
+	cat /dev/hello
+
+	echo "--- write (echo ... > /dev/hello) ---"
+	echo "hello from userspace" > /dev/hello
+
+	echo "--- read again ---"
+	cat /dev/hello
+
+	echo "--- rmmod hello ---"
+	rmmod hello
+	ls -l /dev/hello 2>&1
+
+	echo "--- kernel log ---"
+	dmesg | tail -n 20
+
+	echo "=== auto test done, powering off ==="
+	poweroff -f
+fi
+
+cat <<'EOF'
+
+============================================================
+ 已进入交互 shell。USER_RUN_HW 事件由 print_hello() 打印后触发，
+ 由 hellod 守护进程里的 HelloEventLoop() 接收：
+
+   /hello_app              打印 hello user lib to kernel，随后内核触发事件
+   ./hellod                启动守护进程处理事件（先启动/后启动均可）
+   ./hellod -f -o          前台只处理一轮事件后退出（调试用）
+   ./hellod -r 5000        调整两轮事件之间的等待时间
+
+   kill $(pidof hellod)    停止守护进程（rmmod 前需要）
+   cat /dev/hello          读驱动缓冲区
+   echo hi > /dev/hello    写驱动缓冲区
+   ls -l /dev/hello*       查看设备节点
+   dmesg | tail            查看内核日志
+   rmmod hello             卸载模块
+   exit                    退出 shell 并关机
+
+============================================================
+EOF
+
+/bin/sh
+
+echo "shell exited, powering off"
+poweroff -f
